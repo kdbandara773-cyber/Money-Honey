@@ -1,0 +1,8 @@
+{
+  "appId": "com.slfaculty.moneyhoney",
+  "appName": "Money Honey",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
