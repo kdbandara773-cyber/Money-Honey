@@ -1,24 +1,32 @@
-name: Build Money Honey APK
+name: Build Money Honey Release APK
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Install Capacitor
         run: npm install --no-audit --no-fund
+
       - name: Generate Android project
         run: |
           npx cap add android
@@ -26,14 +34,50 @@ jobs:
           cp -a branding/res/. android/app/src/main/res/
           sed -i 's/android:allowBackup="true"/android:allowBackup="false"/' android/app/src/main/AndroidManifest.xml
           cat android/variables.gradle
-      - name: Build debug APK
+
+      - name: Build Release APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-      - name: Upload APK
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Sign and verify APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/money-honey-release.jks"
+          trap 'rm -f "$KEYSTORE"' EXIT
+
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
+          chmod 600 "$KEYSTORE"
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+
+          mkdir -p release
+
+          "$BUILD_TOOLS/zipalign" -P 16 -f -v 4 \
+            android/app/build/outputs/apk/release/app-release-unsigned.apk \
+            release/aligned.apk
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias moneyhoney \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD \
+            --out release/Money-Honey-v1.0.0.apk \
+            release/aligned.apk
+
+          "$BUILD_TOOLS/apksigner" verify --verbose \
+            release/Money-Honey-v1.0.0.apk
+
+          rm -f release/aligned.apk
+          rm -f release/*.idsig
+
+      - name: Upload Signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: Money-Honey-Android-Test
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Money-Honey-Android-Release
+          path: release/Money-Honey-v1.0.0.apk
           if-no-files-found: error
